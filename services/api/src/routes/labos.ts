@@ -9,10 +9,11 @@ const router = Router();
 
 const LABOS_PACKAGE = "com.openlab.labos.core";
 const LABOS_ADMIN = `${LABOS_PACKAGE}/.AdminReceiver`;
+const LABOS_CLEAR_OWNER = `am broadcast --user 0 -a ${LABOS_PACKAGE}.ACTION_CLEAR_DEVICE_OWNER -n ${LABOS_PACKAGE}/.ipc.CommandReceiver`;
 const LABOS_SERVICE = `${LABOS_PACKAGE}/.LabOsService`;
 const DASHBOARD_START_ACTION = "com.openlab.labos.dashboard.START";
 const DASHBOARD_BOOTSTRAP_ACTIVITY = "com.openlab.labos.dashboard/.DashboardBootstrapActivity";
-const PROJECT_ROOT = path.resolve(import.meta.dirname, "../../../../device");
+const PROJECT_ROOT = path.resolve(import.meta.dirname, "../../../../apps/device-reference");
 
 // All LabOS module APKs - core-app must be installed first (device owner)
 const LABOS_MODULES = [
@@ -287,6 +288,13 @@ async function runDeviceOwnerCommand(command: string) {
   return { success: outputLooksSuccessful(output), output };
 }
 
+export function labosOwnsDevice(devicePolicy: string): boolean {
+  const ownerPackage = devicePolicy.match(
+    /^[ \t]*Device Owner:[ \t]*\r?\n[ \t]+admin=ComponentInfo\{([^/]+)\//m,
+  )?.[1];
+  return ownerPackage === LABOS_PACKAGE;
+}
+
 export async function getLabosStatus() {
   const [devicePolicy, packages, procs] = await Promise.all([
     adbShell("dumpsys device_policy"),
@@ -295,7 +303,7 @@ export async function getLabosStatus() {
   ]);
 
   return {
-    isDeviceOwner: devicePolicy.includes(LABOS_PACKAGE),
+    isDeviceOwner: labosOwnsDevice(devicePolicy),
     isInstalled: packages.includes(LABOS_PACKAGE),
     isRunning: procs.includes(LABOS_PACKAGE),
     packageName: LABOS_PACKAGE,
@@ -312,7 +320,12 @@ router.post("/activate", asyncRoute(async (_req, res) => {
 }));
 
 router.post("/deactivate", asyncRoute(async (_req, res) => {
-  res.json(await runDeviceOwnerCommand(`dpm remove-active-admin ${LABOS_ADMIN}`));
+  const output = await adbShell(LABOS_CLEAR_OWNER);
+  const isDeviceOwner = labosOwnsDevice(await adbShell("dumpsys device_policy"));
+  res.json({
+    success: !isDeviceOwner,
+    output: isDeviceOwner ? `${output}\nLabOS is still the device owner.` : output,
+  });
 }));
 
 // Deploy a single module by name, or all modules if name is "all".
