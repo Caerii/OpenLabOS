@@ -1,25 +1,51 @@
-import { AnimatePresence, motion } from "framer-motion";
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { AnimatePresence, motion, useReducedMotion } from "framer-motion";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useNavigate, useParams } from "react-router-dom";
 import { api, type Judgment, type SessionView } from "../lib/api";
-import { defaultProtocol, protocolCatalogue } from "../lib/protocols";
+import { protocolCatalogue } from "../lib/protocols";
 import { DevicePreview } from "../components/DevicePreview";
 
 export function RunPage() {
   const { sessionId } = useParams();
   const navigate = useNavigate();
+  const reduceMotion = useReducedMotion();
   const [view, setView] = useState<SessionView | null>(null);
   const [error, setError] = useState<string | null>(null);
+  const [actionError, setActionError] = useState<string | null>(null);
   const [busy, setBusy] = useState<string | null>(null);
-  const [lastJudgment, setLastJudgment] = useState<Judgment | null>(null);
+  const [checkAnnouncement, setCheckAnnouncement] = useState("");
+  const [showPreview, setShowPreview] = useState(false);
+  const [lastJudgment, setLastJudgment] = useState<{
+    judgment: Judgment;
+    sessionId: string;
+    stepId: string;
+  } | null>(null);
+  const refreshNumber = useRef(0);
+  const focusRequest = useRef<{ stepId: string; started: boolean } | "complete" | null>(null);
+  const stepHeading = useRef<HTMLHeadingElement | null>(null);
+
+  const focusStepHeading = useCallback((node: HTMLHeadingElement | null, stepId: string) => {
+    stepHeading.current = node;
+    if (node && focusRequest.current && focusRequest.current !== "complete" &&
+      focusRequest.current.stepId === stepId && !focusRequest.current.started) {
+      node.focus();
+      focusRequest.current = null;
+    }
+  }, []);
 
   const refresh = useCallback(async () => {
     if (!sessionId) return;
+    const requestNumber = ++refreshNumber.current;
     try {
-      setView(await api.view(sessionId));
-      setError(null);
+      const nextView = await api.view(sessionId);
+      if (requestNumber === refreshNumber.current) {
+        setView(nextView);
+        setError(null);
+      }
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      if (requestNumber === refreshNumber.current) {
+        setError(e instanceof Error ? e.message : String(e));
+      }
     }
   }, [sessionId]);
 
@@ -29,34 +55,66 @@ export function RunPage() {
     return () => clearInterval(id);
   }, [refresh]);
 
-  // Pick the protocol that matches the running session, falling back to
-  // the dashboard default if we can't find one in the bundled catalogue.
+  useEffect(() => {
+    setShowPreview(false);
+    setLastJudgment(null);
+    setCheckAnnouncement("");
+    setActionError(null);
+    focusRequest.current = null;
+  }, [sessionId]);
+
   const protocol = useMemo(() => {
-    if (!view) return defaultProtocol;
+    if (!view || view.session.session_id !== sessionId) return null;
     return (
       protocolCatalogue.find(
         (p) =>
           p.protocol_id === view.session.protocol_id &&
           p.protocol_version === view.session.protocol_version,
-      ) ?? defaultProtocol
+      ) ?? null
     );
-  }, [view]);
+  }, [view, sessionId]);
   const stepIndex = useMemo(() => {
-    if (!view) return 0;
+    if (!view || !protocol) return -1;
+    if (view.activeStepId) {
+      return protocol.steps.findIndex((s) => s.step_id === view.activeStepId);
+    }
     if (view.lastCompletedStepId) {
       const lastIdx = protocol.steps.findIndex(
         (s) => s.step_id === view.lastCompletedStepId,
       );
-      return Math.min(lastIdx + 1, protocol.steps.length - 1);
+      return lastIdx === -1 ? -1 : lastIdx + 1;
     }
     return 0;
   }, [view, protocol]);
 
-  const activeStep = protocol.steps[stepIndex];
+  const activeStep = stepIndex >= 0 ? protocol?.steps[stepIndex] : undefined;
+  const isActiveSession = view?.session.status === "active";
+  const isStepStarted = activeStep?.step_id === view?.activeStepId;
+  const allStepsComplete = Boolean(
+    protocol && stepIndex === protocol.steps.length &&
+    !view?.activeStepId && (view?.counts.stepsCompleted ?? 0) >= protocol.steps.length,
+  );
+  const stateMismatch = Boolean(
+    view && protocol && (stepIndex < 0 ||
+      (stepIndex === protocol.steps.length && !allStepsComplete)),
+  );
+
+  useEffect(() => {
+    const request = focusRequest.current;
+    if (request && request !== "complete" && request.started &&
+      request.stepId === activeStep?.step_id && isStepStarted) {
+      stepHeading.current?.focus();
+      focusRequest.current = null;
+    }
+  }, [activeStep?.step_id, isStepStarted]);
 
   async function emit(kind: "start" | "complete") {
-    if (!sessionId || !activeStep) return;
+    if (!sessionId || !activeStep || !isActiveSession || busy) return;
+    if (kind === "start" && isStepStarted) return;
+    if (kind === "complete" && !isStepStarted) return;
     setBusy(kind);
+    setActionError(null);
+    setLastJudgment(null);
     try {
       const at = new Date().toISOString();
       if (kind === "start") {
@@ -73,17 +131,25 @@ export function RunPage() {
           succeeded: true,
         });
       }
+      focusRequest.current = kind === "start"
+        ? { stepId: activeStep.step_id, started: true }
+        : activeStep === protocol?.steps.at(-1)
+          ? "complete"
+          : { stepId: protocol?.steps[stepIndex + 1]?.step_id ?? "", started: false };
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
   }
 
   async function judge() {
-    if (!sessionId || !activeStep) return;
+    if (!sessionId || !activeStep || !isActiveSession || !isStepStarted || busy) return;
     setBusy("judge");
+    setActionError(null);
+    setLastJudgment(null);
+    setCheckAnnouncement("");
     try {
       const judgment = await api.judge({
         session_id: sessionId,
@@ -101,23 +167,28 @@ export function RunPage() {
           })),
         },
       });
-      setLastJudgment(judgment);
+      if (judgment.session_id !== sessionId || judgment.step_id !== activeStep.step_id) {
+        throw new Error("The check returned a result for another session or step. The result was not shown.");
+      }
+      setLastJudgment({ judgment, sessionId, stepId: activeStep.step_id });
+      setCheckAnnouncement(`Step check: ${judgment.verdict.replaceAll("_", " ")}. Result shown below.`);
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
   }
 
   async function finalize() {
-    if (!sessionId) return;
+    if (!sessionId || !isActiveSession || !allStepsComplete || busy) return;
     setBusy("finalize");
+    setActionError(null);
     try {
       await api.finalize(sessionId, "completed");
       await refresh();
     } catch (e) {
-      setError(e instanceof Error ? e.message : String(e));
+      setActionError(e instanceof Error ? e.message : String(e));
     } finally {
       setBusy(null);
     }
@@ -126,6 +197,34 @@ export function RunPage() {
   if (!sessionId) {
     return <div className="p-8 text-ink-low">The URL does not include a session ID.</div>;
   }
+
+  if (!view || !protocol) {
+    const currentView = view?.session.session_id === sessionId ? view : null;
+    return (
+      <div className="mx-auto max-w-3xl px-6 py-16">
+        <button onClick={() => navigate("/dashboard")} className="text-sm text-accent-300 hover:underline">
+          ← Back to dashboard
+        </button>
+        <section className="mt-8 rounded-xl border border-white/10 bg-surface-1/60 p-8">
+          <p className="font-mono text-xs uppercase tracking-widest text-ink-low">Run workspace</p>
+          <h1 className="mt-3 text-2xl font-semibold">
+            {currentView ? "Protocol unavailable" : error ? "Could not load session" : "Loading session…"}
+          </h1>
+          <p className="mt-3 text-sm leading-relaxed text-ink-mid">
+            {currentView
+              ? `This session uses ${currentView.session.protocol_id} version ${currentView.session.protocol_version}, which is not in the bundled protocol catalogue. Its steps cannot be shown or changed safely here.`
+              : error ?? "Retrieving the session and its current step."}
+          </p>
+          <button onClick={refresh} className="mt-6 rounded-md border border-white/10 px-4 py-2 text-sm hover:border-accent-400/50">
+            Retry
+          </button>
+        </section>
+      </div>
+    );
+  }
+
+  const visibleJudgment = lastJudgment?.sessionId === sessionId &&
+    lastJudgment.stepId === activeStep?.step_id ? lastJudgment.judgment : null;
 
   return (
     <div className="mx-auto max-w-7xl px-6 py-12">
@@ -137,7 +236,7 @@ export function RunPage() {
       </button>
 
       <motion.div
-        initial={{ opacity: 0, y: 16 }}
+        initial={reduceMotion ? false : { opacity: 0, y: 16 }}
         animate={{ opacity: 1, y: 0 }}
         className="mt-4"
       >
@@ -145,27 +244,33 @@ export function RunPage() {
           {protocol.name}
         </h1>
         <p className="mt-2 max-w-2xl text-sm text-ink-mid">
-          Record when each step begins and ends. “Check step” sends the current
-          step and camera evidence to the configured judgment provider.
+          Follow the instructions, start each step, then record completion.
+          Step checks currently send the step text without a camera frame and cannot verify visual conditions.
         </p>
         <div className="mt-1 text-xs font-mono text-ink-low break-all">
           session {sessionId}
         </div>
+        <div className="mt-4 flex flex-wrap items-center gap-2 text-xs font-mono">
+          <span className="rounded-full border border-accent-400/30 bg-accent-400/10 px-3 py-1 text-accent-300">
+            {view.session.status === "active" ? "Active session" : `Session ${view.session.status}`}
+          </span>
+          <span className="text-ink-low">
+            {allStepsComplete ? "All steps recorded" : activeStep ? `Step ${stepIndex + 1} of ${protocol.steps.length}` : "Step state unavailable"}
+          </span>
+        </div>
       </motion.div>
 
-      {error && (
-        <div className="mt-6 rounded-md border border-bad-400/40 bg-bad-400/10 px-4 py-3 text-sm text-bad-400 font-mono">
-          {error}
+      {(error || actionError) && (
+        <div role="alert" className="mt-6 rounded-md border border-bad-400/40 bg-bad-400/10 px-4 py-3 text-sm text-bad-400 font-mono">
+          {actionError ?? error}
         </div>
       )}
+      <div role="status" aria-live="polite" className="sr-only">{checkAnnouncement}</div>
 
-      <div className="mt-8">
-        <DevicePreview className="w-full" />
-      </div>
-
-      <div className="mt-6 grid gap-6 lg:grid-cols-3">
+      <div className="mt-8 grid gap-6 lg:grid-cols-3">
         <div className="lg:col-span-2">
           <ProgressRail
+            reduceMotion={Boolean(reduceMotion)}
             steps={protocol.steps.map((s) => ({
               id: s.step_id,
               title: s.title,
@@ -174,18 +279,48 @@ export function RunPage() {
             lastCompletedStepId={view?.lastCompletedStepId ?? null}
           />
 
+          {stateMismatch && (
+            <div className="mt-6 rounded-lg border border-warn-400/40 bg-warn-400/10 p-5 text-sm text-warn-400">
+              The recorded step state does not match this protocol’s sequence or completion count. Step actions are unavailable until the session record is reconciled.
+            </div>
+          )}
+
+          {allStepsComplete && (
+            <section className="mt-6 rounded-xl border border-accent-400/30 bg-accent-400/5 p-6">
+              <p className="font-mono text-xs uppercase tracking-widest text-accent-300">Protocol steps complete</p>
+              <h2
+                ref={(node) => {
+                  if (node && focusRequest.current === "complete") {
+                    node.focus();
+                    focusRequest.current = null;
+                  }
+                }}
+                tabIndex={-1}
+                className="mt-2 text-xl font-semibold"
+              >The last step is recorded</h2>
+              <p className="mt-2 text-sm text-ink-mid">
+                {isActiveSession ? "The recorded completion count reaches the number of protocol steps. Finish the session to close its run record." : `This session is ${view.session.status}.`}
+              </p>
+              {isActiveSession && (
+                <PrimaryButton onClick={finalize} busy={busy === "finalize"} disabled={Boolean(busy)}>
+                  Finish session
+                </PrimaryButton>
+              )}
+            </section>
+          )}
+
           <AnimatePresence mode="wait">
             {activeStep && (
               <motion.section
                 key={activeStep.step_id}
-                initial={{ opacity: 0, y: 14 }}
+                initial={reduceMotion ? false : { opacity: 0, y: 14 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -10 }}
-                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                exit={reduceMotion ? undefined : { opacity: 0, y: -10 }}
+                transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                 className="mt-8 rounded-xl border border-white/5 bg-surface-1/60 p-6"
               >
-                <div className="flex items-baseline justify-between">
-                  <h2 className="text-2xl font-semibold">
+                <div className="flex flex-wrap items-baseline justify-between gap-2">
+                  <h2 ref={(node) => focusStepHeading(node, activeStep.step_id)} tabIndex={-1} className="text-2xl font-semibold">
                     {stepIndex + 1}. {activeStep.title}
                   </h2>
                   <span className="font-mono text-xs text-ink-low">
@@ -195,6 +330,11 @@ export function RunPage() {
                 <p className="mt-3 text-ink-mid leading-relaxed">
                   {activeStep.instruction}
                 </p>
+                <div className="mt-4 text-sm text-ink-low">
+                  {isStepStarted ? "In progress · record completion when this step is done." :
+                    isActiveSession ? "Ready to start · begin this step before checking or completing it." :
+                    `Session ${view.session.status} · step actions are closed.`}
+                </div>
 
                 <div className="mt-6 grid gap-4 md:grid-cols-2">
                   <Box title="Expected objects">
@@ -237,65 +377,61 @@ export function RunPage() {
                 )}
 
                 <div className="mt-6 flex flex-wrap gap-3">
-                  <PrimaryButton
-                    onClick={() => emit("start")}
-                    busy={busy === "start"}
-                    disabled={view?.session.status !== "active"}
-                  >
-                    Mark as started
-                  </PrimaryButton>
+                  {!isStepStarted && (
+                    <PrimaryButton
+                      onClick={() => emit("start")}
+                      busy={busy === "start"}
+                      disabled={!isActiveSession || Boolean(busy)}
+                    >
+                      Start step
+                    </PrimaryButton>
+                  )}
                   <PrimaryButton
                     onClick={judge}
                     busy={busy === "judge"}
                     variant="ghost"
-                    disabled={view?.session.status !== "active"}
+                    disabled={!isActiveSession || !isStepStarted || Boolean(busy)}
                   >
-                    Check step
+                    Text-only check
                   </PrimaryButton>
                   <PrimaryButton
                     onClick={() => emit("complete")}
                     busy={busy === "complete"}
-                    variant="ghost"
-                    disabled={view?.session.status !== "active"}
+                    variant={isStepStarted ? "solid" : "ghost"}
+                    disabled={!isActiveSession || !isStepStarted || Boolean(busy)}
                   >
                     Mark complete
                   </PrimaryButton>
-                  <button
-                    onClick={finalize}
-                    disabled={busy === "finalize" || view?.session.status !== "active"}
-                    className="ml-auto px-4 py-2 rounded-md text-xs font-mono uppercase tracking-widest text-ink-low hover:text-bad-400 transition disabled:opacity-50"
-                  >
-                    End session
-                  </button>
                 </div>
               </motion.section>
             )}
           </AnimatePresence>
 
           <AnimatePresence>
-            {lastJudgment && (
+            {visibleJudgment && (
               <motion.section
-                key={lastJudgment.judgment_id}
-                initial={{ opacity: 0, y: 16 }}
+                key={visibleJudgment.judgment_id}
+                initial={reduceMotion ? false : { opacity: 0, y: 16 }}
                 animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -8 }}
-                transition={{ duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
+                exit={reduceMotion ? undefined : { opacity: 0, y: -8 }}
+                transition={reduceMotion ? { duration: 0 } : { duration: 0.4, ease: [0.22, 1, 0.36, 1] }}
                 className="mt-6 rounded-xl border border-accent-400/30 bg-accent-400/5 p-6"
               >
                 <div className="flex flex-wrap items-baseline justify-between gap-3">
                   <h3 className="text-lg font-semibold text-accent-300">
-                    Step check · {lastJudgment.verdict}
+                    Step check · {visibleJudgment.verdict.replaceAll("_", " ")}
                   </h3>
                   <span className="font-mono text-xs text-ink-low">
-                    {lastJudgment.source}
+                    {visibleJudgment.source}
                   </span>
                 </div>
                 <p className="mt-3 text-ink-mid leading-relaxed">
-                  {lastJudgment.rationale}
+                  {visibleJudgment.rationale}
                 </p>
-                {lastJudgment.criteria.length > 0 && (
+                <p className="mt-2 text-xs text-ink-low">This check received no camera frame. It does not record completion.</p>
+                {visibleJudgment.criteria.length > 0 && (
                   <ul className="mt-4 grid gap-2">
-                    {lastJudgment.criteria.map((c) => (
+                    {visibleJudgment.criteria.map((c) => (
                       <li
                         key={c.criterion_index}
                         className={[
@@ -319,6 +455,23 @@ export function RunPage() {
         </div>
 
         <div className="space-y-4">
+          <SidePanel title="Camera evidence">
+            <p className="text-sm leading-relaxed text-ink-mid">
+              Open the live device view to inspect the camera. The current step check does not attach a frame from this preview.
+            </p>
+            <button
+              type="button"
+              onClick={() => setShowPreview((current) => !current)}
+              className="mt-3 w-full rounded-md border border-white/10 px-4 py-2 text-sm text-ink-high transition hover:border-accent-400/50 hover:text-accent-300"
+              aria-expanded={showPreview}
+              aria-controls="camera-preview-panel"
+            >
+              {showPreview ? "Close camera preview" : "Open camera preview"}
+            </button>
+            <div id="camera-preview-panel">
+              {showPreview && <DevicePreview className="mt-3 w-full" />}
+            </div>
+          </SidePanel>
           <SidePanel title="State">
             <Row label="status" value={view?.session.status ?? "—"} />
             <Row
@@ -369,23 +522,23 @@ export function RunPage() {
 }
 
 function ProgressRail({
+  reduceMotion,
   steps,
   activeStepId,
   lastCompletedStepId,
 }: {
+  reduceMotion: boolean;
   steps: { id: string; title: string }[];
   activeStepId: string | null;
   lastCompletedStepId: string | null;
 }) {
-  const activeIdx = activeStepId
-    ? steps.findIndex((s) => s.id === activeStepId)
-    : lastCompletedStepId
-    ? steps.findIndex((s) => s.id === lastCompletedStepId) + 1
-    : 0;
   const lastIdx = lastCompletedStepId
     ? steps.findIndex((s) => s.id === lastCompletedStepId)
     : -1;
-  const completedFraction = (lastIdx + 1) / steps.length;
+  const activeIdx = activeStepId
+    ? steps.findIndex((s) => s.id === activeStepId)
+    : lastIdx + 1;
+  const completedFraction = steps.length ? (lastIdx + 1) / steps.length : 0;
 
   return (
     <div className="rounded-xl border border-white/5 bg-surface-1/60 p-5">
@@ -401,19 +554,19 @@ function ProgressRail({
         <motion.div
           initial={false}
           animate={{ width: `${completedFraction * 100}%` }}
-          transition={{ type: "spring", stiffness: 220, damping: 28 }}
+          transition={reduceMotion ? { duration: 0 } : { type: "spring", stiffness: 220, damping: 28 }}
           className="absolute inset-y-0 left-0 bg-accent-400 shadow-glow"
         />
       </div>
       <ol className="mt-5 grid grid-cols-2 sm:grid-cols-5 gap-2">
         {steps.map((s, i) => {
-          const state = i < activeIdx ? "done" : i === activeIdx ? "active" : "todo";
+          const state = i <= lastIdx ? "done" : i === activeIdx ? "active" : "todo";
           return (
             <li key={s.id}>
               <motion.div
-                initial={{ opacity: 0.5, y: 4 }}
+                initial={reduceMotion ? false : { opacity: 0.5, y: 4 }}
                 animate={{ opacity: 1, y: 0 }}
-                transition={{ delay: i * 0.04, duration: 0.4 }}
+                transition={reduceMotion ? { duration: 0 } : { delay: i * 0.04, duration: 0.4 }}
                 className={[
                   "rounded-md p-2 border text-xs",
                   state === "done"
@@ -424,7 +577,7 @@ function ProgressRail({
                 ].join(" ")}
               >
                 <div className="font-mono text-[10px] uppercase tracking-widest opacity-70">
-                  step {i + 1}
+                  {state === "done" ? "Complete" : state === "active" ? "Current" : `Step ${i + 1}`}
                 </div>
                 <div className="mt-1 font-medium leading-tight">{s.title}</div>
               </motion.div>
@@ -504,12 +657,14 @@ function PrimaryButton({
   disabled?: boolean;
   variant?: "solid" | "ghost";
 }) {
+  const reduceMotion = useReducedMotion();
   return (
     <motion.button
-      whileHover={!disabled && !busy ? { scale: 1.02 } : {}}
-      whileTap={!disabled && !busy ? { scale: 0.98 } : {}}
+      whileHover={!reduceMotion && !disabled && !busy ? { scale: 1.02 } : {}}
+      whileTap={!reduceMotion && !disabled && !busy ? { scale: 0.98 } : {}}
       onClick={onClick}
       disabled={disabled || busy}
+      aria-busy={busy || undefined}
       className={[
         "px-4 py-2 rounded-md text-sm font-medium transition",
         variant === "solid"
@@ -518,7 +673,8 @@ function PrimaryButton({
         disabled || busy ? "opacity-50 cursor-not-allowed" : "",
       ].join(" ")}
     >
-      {busy ? "…" : children}
+      <span className={busy ? "sr-only" : undefined}>{children}</span>
+      {busy && <span aria-hidden="true">…</span>}
     </motion.button>
   );
 }

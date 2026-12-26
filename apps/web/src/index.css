@@ -27,6 +27,67 @@ body {
   color: #050708;
 }
 
+.dashboard-page { color: #e6f1ec; }
+.dashboard-eyebrow {
+  color: #81a39a;
+  font: 600 11px/1.3 "JetBrains Mono", ui-monospace, monospace;
+  letter-spacing: .14em;
+  text-transform: uppercase;
+}
+.dashboard-metric {
+  min-height: 126px;
+  padding: 20px 22px;
+  border: 1px solid rgba(180, 222, 207, .12);
+  border-radius: 12px;
+  background: linear-gradient(135deg, rgba(23, 41, 36, .62), rgba(11, 20, 18, .65));
+}
+.dashboard-status-dot { width: 7px; height: 7px; border-radius: 50%; background: #739088; }
+.dashboard-status-dot--good { background: #38bda7; box-shadow: 0 0 0 4px rgba(56, 189, 167, .12); }
+.dashboard-status-dot--bad { background: #f87171; box-shadow: 0 0 0 4px rgba(248, 113, 113, .1); }
+.dashboard-run-panel {
+  background: radial-gradient(90% 130% at 100% 0%, rgba(56, 189, 167, .13), transparent 65%), #0c1715;
+}
+.dashboard-tag {
+  display: inline-flex;
+  align-items: center;
+  border: 1px solid rgba(110, 231, 183, .22);
+  border-radius: 999px;
+  padding: 5px 9px;
+  color: #9edbc1;
+  background: rgba(56, 189, 167, .07);
+  font: 11px "JetBrains Mono", ui-monospace, monospace;
+}
+.dashboard-select, .dashboard-input {
+  width: 100%;
+  min-height: 42px;
+  border: 1px solid rgba(180, 222, 207, .22);
+  border-radius: 7px;
+  padding: 9px 12px;
+  background: #101b19;
+  color: #e6f1ec;
+  font-size: 13px;
+}
+.dashboard-select:disabled { color: #83968f; cursor: not-allowed; }
+.dashboard-input::placeholder { color: #81968d; }
+.dashboard-primary-action, .dashboard-secondary-action {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 42px;
+  border-radius: 7px;
+  padding: 10px 17px;
+  font-size: 13px;
+  font-weight: 600;
+  transition: background .18s ease, border-color .18s ease, color .18s ease;
+}
+.dashboard-primary-action { background: #38bda7; color: #07100e; }
+.dashboard-primary-action:hover:not(:disabled) { background: #6ee7b7; }
+.dashboard-primary-action:disabled { background: #283632; color: #8aa39a; cursor: not-allowed; }
+.dashboard-secondary-action { border: 1px solid rgba(180, 222, 207, .2); color: #d8e8e1; }
+.dashboard-secondary-action:hover { border-color: #38bda7; color: #6ee7b7; }
+.dashboard-empty { border: 1px dashed rgba(180, 222, 207, .16); border-radius: 8px; padding: 24px; text-align: center; }
+.dashboard-page :is(button, a, input, select):focus-visible { outline: 2px solid #6ee7b7; outline-offset: 3px; }
+
 @layer utilities {
   .font-mono {
     font-family: "JetBrains Mono", ui-monospace, SFMono-Regular, monospace;

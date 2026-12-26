@@ -15,7 +15,7 @@
  * it broadcasts ACTION_START_PREVIEW; on unmount or pause it broadcasts
  * ACTION_STOP_PREVIEW.
  */
-import { motion } from "framer-motion";
+import { motion, useReducedMotion } from "framer-motion";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 
 const STREAM_URL = "/api/device/api/preview/stream";
@@ -57,6 +57,8 @@ export function DevicePreview({
   const [status, setStatus] = useState<PreviewStatus>({ kind: "starting" });
   const [mode, setMode] = useState<"mjpeg" | "polling">("mjpeg");
   const [latencyMs, setLatencyMs] = useState<number | null>(null);
+  const [hasFrame, setHasFrame] = useState(false);
+  const reducedMotion = useReducedMotion();
   const imgRef = useRef<HTMLImageElement>(null);
   const objectUrlRef = useRef<string | null>(null);
 
@@ -161,15 +163,22 @@ export function DevicePreview({
   useEffect(() => {
     if (mode !== "polling" || paused) return;
     let cancelled = false;
+    let inFlight = false;
     let frames = 0;
     let firstAt = performance.now();
 
     const tick = async () => {
+      if (inFlight) return;
+      inFlight = true;
       try {
         const start = performance.now();
         const res = await fetch(FRAME_URL, { cache: "no-store" });
-        if (!res.ok) return;
+        if (!res.ok) throw new Error(`Frame request returned ${res.status}`);
+        if (!res.headers.get("content-type")?.toLowerCase().startsWith("image/")) {
+          throw new Error("Preview endpoint did not return an image");
+        }
         const blob = await res.blob();
+        if (blob.size === 0) throw new Error("Preview endpoint returned an empty image");
         if (!cancelled) setLatencyMs(Math.round(performance.now() - start));
         if (cancelled) return;
         if (objectUrlRef.current) URL.revokeObjectURL(objectUrlRef.current);
@@ -180,11 +189,9 @@ export function DevicePreview({
         img.src = url;
         // decode() resolves once the bitmap is ready; doing it before the next
         // frame swap means we never block the main thread on paint.
-        try {
-          await img.decode();
-        } catch {
-          /* image error — swallow, next frame will retry */
-        }
+        await img.decode();
+        if (cancelled) return;
+        setHasFrame(true);
         frames++;
         const elapsed = (performance.now() - firstAt) / 1000;
         const fps = elapsed > 0 ? frames / elapsed : 0;
@@ -198,11 +205,14 @@ export function DevicePreview({
         }
       } catch (e) {
         if (!cancelled) {
+          setHasFrame(false);
           setStatus({
             kind: "error",
             detail: e instanceof Error ? e.message : String(e),
           });
         }
+      } finally {
+        inFlight = false;
       }
     };
 
@@ -220,6 +230,7 @@ export function DevicePreview({
 
   const onMjpegError = useCallback(() => {
     // Native MJPEG failed — switch to polling.
+    setHasFrame(false);
     setMode("polling");
   }, []);
 
@@ -229,6 +240,7 @@ export function DevicePreview({
       case "starting":
         return { label: "Starting camera…", tone: "muted" as const };
       case "streaming":
+        if (!hasFrame) return { label: "Waiting for a valid frame", tone: "muted" as const };
         return {
           label: `${status.mode} · ${status.fps.toFixed(1)} fps · ${latencyMs !== null ? `${latencyMs} ms` : "…"} · ${status.frameCount} frames`,
           tone: "ok" as const,
@@ -240,7 +252,7 @@ export function DevicePreview({
       case "error":
         return { label: status.detail, tone: "bad" as const };
     }
-  }, [status, paused, latencyMs]);
+  }, [status, paused, latencyMs, hasFrame]);
 
   return (
     <div
@@ -253,7 +265,8 @@ export function DevicePreview({
         <img
           src={STREAM_URL}
           alt="Live device camera preview"
-          className="absolute inset-0 w-full h-full object-cover"
+          className={["absolute inset-0 w-full h-full object-cover", hasFrame ? "" : "opacity-0"].join(" ")}
+          onLoad={() => setHasFrame(true)}
           onError={onMjpegError}
         />
       )}
@@ -261,8 +274,15 @@ export function DevicePreview({
         <img
           ref={imgRef}
           alt="Live device camera preview"
-          className="absolute inset-0 w-full h-full object-cover"
+          className={["absolute inset-0 w-full h-full object-cover", hasFrame ? "" : "opacity-0"].join(" ")}
         />
+      )}
+
+      {!hasFrame && (
+        <div className="absolute inset-0 flex flex-col items-center justify-center gap-2 px-6 text-center" role="status">
+          <span className="font-mono text-xs uppercase tracking-widest text-ink-mid">Camera preview</span>
+          <span className="text-sm text-ink-low">{paused ? "Preview paused" : "Waiting for a valid camera frame"}</span>
+        </div>
       )}
 
       {/* Diagonal scan-line shimmer makes "live" feel live. */}
@@ -273,8 +293,8 @@ export function DevicePreview({
           backgroundImage:
             "linear-gradient(120deg, transparent 0%, rgba(56,189,167,0.08) 50%, transparent 100%)",
         }}
-        animate={{ backgroundPosition: ["0% 0%", "200% 200%"] }}
-        transition={{ duration: 6, repeat: Infinity, ease: "linear" }}
+        animate={reducedMotion ? undefined : { backgroundPosition: ["0% 0%", "200% 200%"] }}
+        transition={reducedMotion ? undefined : { duration: 6, repeat: Infinity, ease: "linear" }}
       />
 
       <motion.div

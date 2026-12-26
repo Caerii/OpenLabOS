@@ -1,9 +1,8 @@
-import { motion, useReducedMotion } from "framer-motion";
-import { Suspense, lazy } from "react";
+import { MotionConfig, motion, useReducedMotion } from "framer-motion";
+import { Suspense, lazy, useState } from "react";
 import { Link } from "react-router-dom";
 
-// Defer the R3F hero until idle: its bundle is ~half the page weight
-// and the rest of the landing reads cleanly without it.
+// Keep the WebGL scene out of the initial route bundle.
 const Hero3D = lazy(() =>
   import("../three/Hero3D").then((m) => ({ default: m.Hero3D })),
 );
@@ -39,15 +38,26 @@ const reveal = (delay = 0) => ({
 
 export function Landing() {
   return (
+    <MotionConfig reducedMotion="user">
+      <LandingContent />
+    </MotionConfig>
+  );
+}
+
+function LandingContent() {
+  return (
     <div className="relative">
-      <section className="relative h-[88vh] min-h-[640px] overflow-hidden">
+      <section
+        className="relative flex min-h-[min(720px,100svh)] items-center overflow-hidden py-24 sm:py-28"
+        aria-labelledby="landing-title"
+      >
         <div className="absolute inset-0 bg-grid opacity-30" aria-hidden />
         <div className="absolute inset-0">
           <HeroBackdrop />
         </div>
         <div className="absolute inset-0 bg-gradient-to-b from-transparent via-surface-0/40 to-surface-0 pointer-events-none" />
 
-        <div className="relative z-10 mx-auto max-w-7xl h-full px-6 flex items-center">
+        <div className="relative z-10 mx-auto w-full max-w-7xl px-4 sm:px-6">
           <div className="max-w-3xl">
             <motion.p
               {...reveal(0)}
@@ -58,7 +68,8 @@ export function Landing() {
 
             <motion.h1
               {...reveal(0.05)}
-              className="mt-5 text-5xl sm:text-6xl md:text-7xl font-semibold tracking-tight leading-[1.05] text-ink-high"
+              id="landing-title"
+              className="mt-5 text-[clamp(2.5rem,13vw,3rem)] sm:text-6xl md:text-7xl font-semibold tracking-tight leading-[1.05] text-ink-high"
             >
               OpenLabOS
             </motion.h1>
@@ -89,9 +100,9 @@ export function Landing() {
             >
               <Link
                 to="/operate/kitchen"
-                className="group relative inline-flex items-center gap-2 px-5 py-3 rounded-md bg-accent-400 text-surface-0 font-medium hover:bg-accent-300 transition shadow-glow"
+                className="group relative inline-flex items-center gap-2 px-5 py-3 rounded-md bg-accent-400 text-surface-0 font-medium hover:bg-accent-300 transition shadow-glow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
               >
-                Open the guided demo
+                Try the guided demo
                 <svg
                   width="16"
                   height="16"
@@ -111,17 +122,24 @@ export function Landing() {
               </Link>
               <Link
                 to="/dashboard"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-ink-high border border-white/10 hover:border-accent-400/40 hover:text-accent-300 transition"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-ink-high border border-white/10 hover:border-accent-400/40 hover:text-accent-300 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
               >
-                Inspect the system
+                Open the dashboard
               </Link>
               <a
                 href="#how"
-                className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-ink-mid hover:text-accent-300 transition"
+                className="inline-flex items-center gap-2 px-5 py-3 rounded-md text-ink-mid hover:text-accent-300 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
               >
                 See what it records
               </a>
             </motion.div>
+            <motion.p
+              {...reveal(0.3)}
+              className="mt-5 max-w-2xl text-sm leading-relaxed text-ink-low"
+            >
+              Both paths use the local API. Start Compose first to run the demo
+              or create a session.
+            </motion.p>
           </div>
         </div>
       </section>
@@ -279,8 +297,20 @@ function CurrentScopeSection() {
 }
 
 function QuickstartSection() {
+  const [copyStatus, setCopyStatus] = useState("");
+  const command = "docker compose up --build --wait";
+
+  async function copyCommand() {
+    try {
+      await navigator.clipboard.writeText(command);
+      setCopyStatus("Command copied");
+    } catch {
+      setCopyStatus("Copy unavailable. Select the command to copy it.");
+    }
+  }
+
   return (
-    <section className="relative py-32 px-6 border-t border-white/5">
+    <section className="relative py-24 sm:py-32 px-4 sm:px-6 border-t border-white/5" aria-labelledby="quickstart-heading">
       <div className="mx-auto max-w-2xl">
         <motion.h2
           initial={{ opacity: 0, y: 20 }}
@@ -288,6 +318,7 @@ function QuickstartSection() {
           viewport={{ once: true, margin: "-10%" }}
           transition={{ duration: 0.6, ease: [0.22, 1, 0.36, 1] }}
           className="text-4xl md:text-5xl font-semibold tracking-tight"
+          id="quickstart-heading"
         >
           Try the software-only path
         </motion.h2>
@@ -302,15 +333,19 @@ function QuickstartSection() {
           detection is enough for the demo. Add Ollama on the host only if you
           want interactive model judgments.
         </motion.p>
-        <motion.pre
+        <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
           viewport={{ once: true, margin: "-10%" }}
           transition={{ duration: 0.6, delay: 0.08, ease: [0.22, 1, 0.36, 1] }}
-          className="mt-8 overflow-x-auto rounded-lg border border-white/10 bg-surface-1 px-5 py-4 text-sm font-mono text-accent-300"
+          className="mt-8 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-white/10 bg-surface-1 px-5 py-4"
         >
-          docker compose up --build --wait
-        </motion.pre>
+          <code className="overflow-x-auto text-sm font-mono text-accent-300">{command}</code>
+          <button type="button" onClick={copyCommand} className="rounded-md border border-white/15 px-3 py-1.5 text-xs font-medium text-ink-high transition hover:border-accent-400/50 hover:text-accent-300 focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-accent-400">
+            Copy command
+          </button>
+        </motion.div>
+        <p role="status" className="mt-2 min-h-5 text-xs text-ink-mid">{copyStatus}</p>
         <motion.div
           initial={{ opacity: 0, y: 20 }}
           whileInView={{ opacity: 1, y: 0 }}
@@ -320,13 +355,13 @@ function QuickstartSection() {
         >
           <Link
             to="/operate/kitchen"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-accent-400 text-surface-0 font-medium hover:bg-accent-300 transition shadow-glow"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-md bg-accent-400 text-surface-0 font-medium hover:bg-accent-300 transition shadow-glow focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
           >
-            Open /operate/kitchen
+            Open the guided demo
           </Link>
           <Link
             to="/dashboard"
-            className="inline-flex items-center gap-2 px-6 py-3 rounded-md text-ink-high border border-white/10 hover:border-accent-400/40 hover:text-accent-300 transition"
+            className="inline-flex items-center gap-2 px-6 py-3 rounded-md text-ink-high border border-white/10 hover:border-accent-400/40 hover:text-accent-300 transition focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-4 focus-visible:outline-accent-400"
           >
             Inspect the dashboard
           </Link>

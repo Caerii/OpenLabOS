@@ -96,12 +96,24 @@ that speaks a different protocol gets its own protocol class alongside.
 
 ## Restoring stock Mentra
 
-If you need to revert to the stock `asg_client` experience:
+On Mentra Live, restore the stock app over Wi-Fi ADB. Use the serial from
+`adb devices` to target the glasses.
 
 ```bash
-adb shell pm enable com.mentra.asg_client
-adb shell am start -n com.mentra.asg_client/.MainActivity
+adb -s <serial> shell pm enable --user 0 com.mentra.asg_client
+adb -s <serial> shell cmd package set-home-activity --user 0 com.mentra.asg_client/.MainActivity
+adb -s <serial> shell am start --user 0 -n com.mentra.asg_client/.MainActivity
 ```
 
-The `migration-helper` module documents the supporting steps (signature
-reset, permission cleanup) for a clean revert.
+If LabOS Core is the device owner, release it using the Core app's removal
+command. Verify that the device policy no longer lists Core as the owner
+and that Android resolves the home activity to `com.mentra.asg_client`.
+
+```bash
+adb -s <serial> shell am broadcast --user 0 -a com.openlab.labos.core.ACTION_CLEAR_DEVICE_OWNER -n com.openlab.labos.core/.ipc.CommandReceiver
+adb -s <serial> shell dumpsys device_policy
+adb -s <serial> shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
+```
+
+These steps preserve LabOS packages and app data. For updating the stock
+app and firmware together, use the update offered by the paired Mentra app.

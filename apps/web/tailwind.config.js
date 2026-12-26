@@ -54,7 +54,7 @@ export default {
         ink: {
           high: "#e6f1ec",
           mid: "#9bb1aa",
-          low: "#5d7370",
+          low: "#849891",
           muted: "#3a4a47",
         },
         accent: {

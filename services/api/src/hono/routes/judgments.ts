@@ -37,6 +37,12 @@ const ForwardBody = z.object({
   provider: z.string().optional(),
 });
 
+const JudgmentResponse = z.object({
+  judgment_id: z.string().uuid(),
+  session_id: z.string(),
+  step_id: z.string(),
+}).passthrough();
+
 export function judgmentsRoutes(deps: AppDeps) {
   const app = new Hono();
   const inferenceUrl = (
@@ -68,19 +74,28 @@ export function judgmentsRoutes(deps: AppDeps) {
         res.status as 400 | 500 | 502 | 503,
       );
     }
-    const judgment = JSON.parse(text) as {
-      judgment_id: string;
-      session_id: string;
-      step_id: string;
-      [k: string]: unknown;
-    };
+    let upstreamJudgment: unknown;
+    try {
+      upstreamJudgment = JSON.parse(text);
+    } catch {
+      return c.json({ error: "invalid inference judgment" }, 502);
+    }
+    const parsed = JudgmentResponse.safeParse(upstreamJudgment);
+    if (
+      !parsed.success ||
+      parsed.data.session_id !== body.session_id ||
+      parsed.data.step_id !== body.step.step_id
+    ) {
+      return c.json({ error: "invalid inference judgment" }, 502);
+    }
+    const judgment = parsed.data;
 
     // Append a judgment_emitted event so the folded view counts it.
     try {
-      await deps.sessions.appendEvent(judgment.session_id, {
+      await deps.sessions.appendEvent(body.session_id, {
         kind: "judgment_emitted",
         at: new Date().toISOString(),
-        step_id: judgment.step_id,
+        step_id: body.step.step_id,
         judgment_id: judgment.judgment_id,
       });
     } catch {
