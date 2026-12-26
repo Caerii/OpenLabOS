@@ -115,5 +115,14 @@ adb -s <serial> shell dumpsys device_policy
 adb -s <serial> shell cmd package resolve-activity --brief -a android.intent.action.MAIN -c android.intent.category.HOME
 ```
 
-These steps preserve LabOS packages and app data. For updating the stock
+Once MentraOS resolves as home and LabOS Core is no longer the owner,
+disable Core for user 0 so Android cannot select it as home after a reboot
+or a stock app update.
+
+```bash
+adb -s <serial> shell pm disable-user --user 0 com.openlab.labos.core
+```
+
+These steps preserve LabOS packages and app data. Use `pm enable --user 0
+com.openlab.labos.core` before switching back to LabOS. To update the stock
 app and firmware together, use the update offered by the paired Mentra app.
